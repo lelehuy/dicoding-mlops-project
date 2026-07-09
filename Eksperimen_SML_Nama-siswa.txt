@@ -1,0 +1,4 @@
+# Tautan Repository GitHub untuk Kriteria 1 (Eksperimen Dataset)
+# TODO: Ganti tautan di bawah ini dengan tautan repository GitHub publik Anda yang berisi folder Eksperimen_SML_Nama-siswa!
+
+https://github.com/lelehuy/dicoding-mlops-project

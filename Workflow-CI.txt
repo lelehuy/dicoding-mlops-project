@@ -1,0 +1,4 @@
+# Tautan Repository GitHub untuk Kriteria 3 (Workflow CI)
+# TODO: Ganti tautan di bawah ini dengan tautan repository GitHub publik Anda yang berisi folder Workflow-CI!
+
+https://github.com/lelehuy/dicoding-mlops-project
