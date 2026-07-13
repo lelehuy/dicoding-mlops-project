@@ -78,13 +78,7 @@ def hyperparameter_tuning():
         print(f"Accuracy   : {acc:.4f}")
         print(f"F1-Score   : {f1:.4f}")
         
-        # Log manual params/metrics (Kriteria Skilled/Advanced)
-        mlflow.log_param("dataset_name", "Breast Cancer Wisconsin Preprocessed")
-        mlflow.log_param("tuning_method", "GridSearchCV")
-        mlflow.log_metric("best_cv_accuracy", grid_search.best_score_)
-        mlflow.log_metric("manual_best_test_accuracy", acc)
-        mlflow.log_metric("manual_best_test_f1", f1)
-        
+
         # Save best model locally inside the same directory as this script
         model_local_path = os.path.join(current_dir, "model.joblib")
         joblib.dump(best_model, model_local_path)
