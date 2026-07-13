@@ -1,4 +1,3 @@
-import time
 import os
 import joblib
 import numpy as np
@@ -6,41 +5,13 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from typing import List
-from prometheus_client import Counter, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST
-from fastapi.responses import Response
-from sklearn.datasets import load_breast_cancer
-from sklearn.model_selection import train_test_split
+from prometheus_fastapi_instrumentator import Instrumentator
 
 app = FastAPI(
     title="Breast Cancer MLOps Classifier Service",
     description="FastAPI application instrumented with Prometheus to serve prediction requests.",
     version="1.0.0"
 )
-
-# ----------------- PROMETHEUS INSTRUMENTATION -----------------
-REQUEST_COUNT = Counter(
-    "api_request_count", 
-    "Total number of requests to the prediction endpoint", 
-    ["method", "endpoint", "status"]
-)
-
-REQUEST_LATENCY = Histogram(
-    "api_request_latency_seconds", 
-    "Prediction execution latency in seconds", 
-    buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1.0)
-)
-
-MODEL_ACCURACY_GAUGE = Gauge(
-    "model_accuracy_gauge",
-    "Current logged model accuracy on test validation dataset"
-)
-
-PREDICTION_VALUE_TOTAL = Counter(
-    "prediction_value_total",
-    "Accumulated predictions count partitioned by outcome class (0: Malignant, 1: Benign)",
-    ["prediction_class"]
-)
-# -------------------------------------------------------------
 
 # Paths to models relative to file location
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -51,7 +22,7 @@ model = None
 scaler = None
 
 def init_resources():
-    """Loads the trained model and scaler, and computes real test validation accuracy."""
+    """Loads the trained model and scaler."""
     global model, scaler
     paths_to_try_model = [MODEL_PATH, "model.joblib", "../Membangun_model/model.joblib", "Membangun_model/model.joblib"]
     paths_to_try_scaler = [SCALER_PATH, "scaler.joblib", "../Membangun_model/scaler.joblib", "Membangun_model/scaler.joblib"]
@@ -74,33 +45,16 @@ def init_resources():
             except Exception as e:
                 print(f"Error loading scaler from {p}: {e}")
 
-    # No fallback training. If model or scaler is missing, fail immediately.
     if model is None:
-        raise FileNotFoundError("Model file (model.joblib) not found. Fallback training is disabled in MLOps.")
+        raise FileNotFoundError("Model file (model.joblib) not found.")
     if scaler is None:
-        raise FileNotFoundError("Scaler file (scaler.joblib) not found. Fallback scaling is disabled in MLOps.")
-
-    # Calculate real validation accuracy dynamics. Raise exception if it fails.
-    cancer = load_breast_cancer()
-    X = pd.DataFrame(cancer.data, columns=cancer.feature_names)
-    y = pd.Series(cancer.target)
-    
-    # Split using the exact same random state and ratio as the training scripts
-    _, X_test, _, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=42, stratify=y
-    )
-    
-    # Scale test features using the loaded scaler
-    X_test_scaled = pd.DataFrame(scaler.transform(X_test), columns=X_test.columns)
-    
-    # Compute and log real validation accuracy
-    real_accuracy = float(model.score(X_test_scaled, y_test))
-    MODEL_ACCURACY_GAUGE.set(real_accuracy)
-    print(f"Real validation accuracy calculated dynamically: {real_accuracy:.4f}")
+        raise FileNotFoundError("Scaler file (scaler.joblib) not found.")
 
 @app.on_event("startup")
 def startup_event():
     init_resources()
+    # Menambahkan instrumentation prometheus secara otomatis untuk metric riil API
+    Instrumentator().instrument(app).expose(app)
 
 # Pydantic schema representing the 30 features of the Breast Cancer dataset
 class BreastCancerInput(BaseModel):
@@ -115,11 +69,8 @@ class BreastCancerInput(BaseModel):
 
 @app.post("/predict")
 def predict(payload: BreastCancerInput):
-    start_time = time.time()
-    
     if len(payload.features) != 30:
-        REQUEST_COUNT.labels(method="POST", endpoint="/predict", status="400").inc()
-        raise HTTPException(status_code=400, detail="Input must contain exactly 30 features corresponding to the Breast Cancer dataset.")
+        raise HTTPException(status_code=400, detail="Input must contain exactly 30 features.")
         
     try:
         # Preprocess features
@@ -127,37 +78,20 @@ def predict(payload: BreastCancerInput):
         feature_names = list(scaler.feature_names_in_) if hasattr(scaler, "feature_names_in_") else None
         features_df = pd.DataFrame(features_np, columns=feature_names)
         scaled_features = scaler.transform(features_df)
-        
-        # Convert to scaled DataFrame for model
         scaled_features_df = pd.DataFrame(scaled_features, columns=feature_names)
         
         # Run prediction
         prediction = int(model.predict(scaled_features_df)[0])
         probability = float(model.predict_proba(scaled_features_df)[0][prediction])
         
-        # Calculate execution latency
-        latency = time.time() - start_time
-        REQUEST_LATENCY.observe(latency)
-        
-        # Update metrics
-        REQUEST_COUNT.labels(method="POST", endpoint="/predict", status="200").inc()
-        PREDICTION_VALUE_TOTAL.labels(prediction_class=str(prediction)).inc()
-        
         return {
             "prediction": prediction,
             "class_name": "benign" if prediction == 1 else "malignant",
-            "probability": probability,
-            "latency_seconds": latency
+            "probability": probability
         }
         
     except Exception as e:
-        REQUEST_COUNT.labels(method="POST", endpoint="/predict", status="500").inc()
         raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/metrics")
-def metrics():
-    """Exposes the internal Prometheus collector values to scraped targets."""
-    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 @app.get("/")
 def root():
