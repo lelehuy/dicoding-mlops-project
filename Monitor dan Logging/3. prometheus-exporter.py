@@ -8,10 +8,8 @@ from pydantic import BaseModel, Field
 from typing import List
 from prometheus_client import Counter, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST
 from fastapi.responses import Response
-from sklearn.ensemble import RandomForestClassifier
 from sklearn.datasets import load_breast_cancer
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
 
 app = FastAPI(
     title="Breast Cancer MLOps Classifier Service",
@@ -53,7 +51,7 @@ model = None
 scaler = None
 
 def init_resources():
-    """Loads the trained model and scaler, computes real test validation accuracy, or trains a fallback."""
+    """Loads the trained model and scaler, and computes real test validation accuracy."""
     global model, scaler
     paths_to_try_model = [MODEL_PATH, "model.joblib", "../Membangun_model/model.joblib", "Membangun_model/model.joblib"]
     paths_to_try_scaler = [SCALER_PATH, "scaler.joblib", "../Membangun_model/scaler.joblib", "Membangun_model/scaler.joblib"]
@@ -76,47 +74,29 @@ def init_resources():
             except Exception as e:
                 print(f"Error loading scaler from {p}: {e}")
 
-    # Fallback to train on-the-fly if files do not exist
-    if model is None or scaler is None:
-        print("Model or scaler not found locally. Running fallback training on-the-fly...")
-        cancer = load_breast_cancer()
-        X, y = cancer.data, cancer.target
-        
-        # Create scaler
-        scaler = StandardScaler()
-        X_scaled = scaler.fit_transform(X)
-        
-        # Fit model
-        model = RandomForestClassifier(n_estimators=100, max_depth=5, random_state=42)
-        model.fit(X_scaled, y)
-        
-        # Save fallback files
-        os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
-        joblib.dump(model, MODEL_PATH)
-        joblib.dump(scaler, SCALER_PATH)
-        print(f"Fallback model and scaler saved to {MODEL_PATH}")
+    # No fallback training. If model or scaler is missing, fail immediately.
+    if model is None:
+        raise FileNotFoundError("Model file (model.joblib) not found. Fallback training is disabled in MLOps.")
+    if scaler is None:
+        raise FileNotFoundError("Scaler file (scaler.joblib) not found. Fallback scaling is disabled in MLOps.")
 
-    try:
-        # Load dataset from sklearn to construct the validation/test set for real accuracy computation
-        cancer = load_breast_cancer()
-        X = pd.DataFrame(cancer.data, columns=cancer.feature_names)
-        y = pd.Series(cancer.target)
-        
-        # Split using the exact same random state and ratio as the training scripts
-        _, X_test, _, y_test = train_test_split(
-            X, y, test_size=0.2, random_state=42, stratify=y
-        )
-        
-        # Scale test features using the loaded scaler
-        X_test_scaled = pd.DataFrame(scaler.transform(X_test), columns=X_test.columns)
-        
-        # Compute and log real validation accuracy (no simulation)
-        real_accuracy = float(model.score(X_test_scaled, y_test))
-        MODEL_ACCURACY_GAUGE.set(real_accuracy)
-        print(f"Real validation accuracy calculated dynamically: {real_accuracy:.4f}")
-    except Exception as e:
-        print(f"Failed to calculate real accuracy: {e}. Setting base accuracy fallback to 0.95.")
-        MODEL_ACCURACY_GAUGE.set(0.9500)
+    # Calculate real validation accuracy dynamics. Raise exception if it fails.
+    cancer = load_breast_cancer()
+    X = pd.DataFrame(cancer.data, columns=cancer.feature_names)
+    y = pd.Series(cancer.target)
+    
+    # Split using the exact same random state and ratio as the training scripts
+    _, X_test, _, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42, stratify=y
+    )
+    
+    # Scale test features using the loaded scaler
+    X_test_scaled = pd.DataFrame(scaler.transform(X_test), columns=X_test.columns)
+    
+    # Compute and log real validation accuracy
+    real_accuracy = float(model.score(X_test_scaled, y_test))
+    MODEL_ACCURACY_GAUGE.set(real_accuracy)
+    print(f"Real validation accuracy calculated dynamically: {real_accuracy:.4f}")
 
 @app.on_event("startup")
 def startup_event():
